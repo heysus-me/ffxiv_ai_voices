@@ -1,0 +1,5 @@
+websockets
+sounddevices
+torch
+kokoro_onnx[gpu]
+

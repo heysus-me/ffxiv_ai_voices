@@ -214,3 +214,15 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Onnx model files
+*.onnx
+
+# voices binary files
+*.bin
+
+# Audio cache files
+audio_cache/
+
+# database files
+*.db

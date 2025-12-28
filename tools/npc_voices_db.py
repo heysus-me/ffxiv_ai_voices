@@ -25,7 +25,7 @@ class NPCVoiceDB:
             conn.commit()
             conn.close()
 
-    def add_npc_voice(self, npc_id: str, voice: str):
+    def add_npc_voice(self, speaker: str, voice: str):
         '''Add or update an NPC voice in the database.
         Args:
             db_path: Path to the SQLite database file.
@@ -37,11 +37,11 @@ class NPCVoiceDB:
         cursor.execute('''
             INSERT OR REPLACE INTO npc_voices (npc_id, voice)
             VALUES (?, ?)
-        ''', (npc_id, voice))
+        ''', (speaker, voice))
         conn.commit()
         conn.close()
 
-    def get_npc_voice(self, npc_id: str) -> str | None:
+    def get_npc_voice(self, speaker: str) -> str | None:
         '''Retrieve the voice associated with an NPC.
         Args:
             db_path: Path to the SQLite database file.
@@ -53,12 +53,12 @@ class NPCVoiceDB:
         cursor = conn.cursor()
         cursor.execute('''
             SELECT voice FROM npc_voices WHERE npc_id = ?
-        ''', (npc_id,))
+        ''', (speaker,))
         result = cursor.fetchone()
         conn.close()
         return result[0] if result else None
 
-    def remove_npc_voice(self, npc_id: str):
+    def remove_npc_voice(self, speaker: str):
         '''Remove an NPC voice from the database.
         Args:
             npc_id: Unique identifier for the NPC.
@@ -67,6 +67,6 @@ class NPCVoiceDB:
         cursor = conn.cursor()
         cursor.execute('''
             DELETE FROM npc_voices WHERE npc_id = ?
-        ''', (npc_id,))
+        ''', (speaker,))
         conn.commit()
         conn.close()

@@ -26,7 +26,7 @@ import argparse
 
 args = argparse.ArgumentParser(description="FFXIV AI Voices Client")
 args.add_argument('--websocket-url', type=str, default='ws://127.0.0.1:1010/Messages', help='WebSocket server URL')
-args.add_argument('--speed', type=float, default=1.0, help='Speech speed multiplier')
+args.add_argument('--speed', type=float, default=1.3, help='Speech speed multiplier')
 args.add_argument('--cache-audio', action='store_true', help='Cache generated audio files')
 args.add_argument('--db-path', type=str, default='npc_voices.db', help='Path to the NPC voices database')
 args.add_argument('--debug', action='store_true', help='Enable debug logging')
@@ -34,7 +34,11 @@ args = args.parse_args()
 
 # Set up logging
 logger = logging.getLogger(__name__)
-logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO)
+if args.debug:
+    logging.basicConfig(level=logging.DEBUG, format='%(asctime)s - %(levelname)s - %(message)s')
+else:
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
 logger.info("Starting FFXIV AI Voices Client")
 logger.info( f"Using torch version: {torch.__version__}" )
 logger.info( f"Using onnxruntime version: {ort.__version__}" )
@@ -59,21 +63,21 @@ for voice_id in kokoro.voices.keys():
     elif voice_id.startswith(("af_", "bf_")):
         female_voices.append(voice_id)
 
-def write_to_mp3(npcid, hash_data, samples, sr):
+def write_to_mp3(speaker, hash_data, samples, sr):
     # If audio_cache directory does not exist, create it
     os.makedirs("audio_cache", exist_ok=True)
-    # If npcid_audio_cache directory does not exist, create it
-    os.makedirs(f"audio_cache/{npcid}", exist_ok=True)
-    filename = f"audio_cache/{npcid}/{hash_data}.mp3"
+    # If speaker_audio_cache directory does not exist, create it
+    os.makedirs(f"audio_cache/{speaker}", exist_ok=True)
+    filename = f"audio_cache/{speaker}/{hash_data}.mp3"
     sf.write(filename, samples, sr)
     logger.info(f"Saved audio to {filename}")
 
-def is_audio_cached(npcid, hash_data):
-    filename = f"audio_cache/{npcid}/{hash_data}.mp3"
+def is_audio_cached(speaker, hash_data):
+    filename = f"audio_cache/{speaker}/{hash_data}.mp3"
     return os.path.isfile(filename)
 
-def play_audio_from_cache(npcid, hash_data):
-    filename = f"audio_cache/{npcid}/{hash_data}.mp3"
+def play_audio_from_cache(speaker, hash_data):
+    filename = f"audio_cache/{speaker}/{hash_data}.mp3"
     samples, sr = sf.read(filename, dtype='float32')
     sd.play(samples, sr)
     logger.info(f"Playing audio from cache: {filename}")
@@ -83,7 +87,7 @@ def determine_voice_gender(response):
     # time how long this takes
     start_time = time.time()
     
-    logger.info(f"Determining voice gender for response: {response}")
+    logger.debug(f"Determining voice gender for response: {response}")
     # Assign a random voice if NPC does not have one
     if response["Voice"]["Name"] == "Male":
         voice = random.choice(male_voices)
@@ -93,8 +97,10 @@ def determine_voice_gender(response):
         voice = random.choice(generic_voices)
 
     end_time = time.time()
-    logger.info(f"Assigned voice: {voice}")
-    logger.info(f"Time taken to determine voice gender: {end_time - start_time} seconds")
+
+    logger.debug(f"Assigned voice: {voice}")
+    logger.debug(f"Time taken to determine voice gender: {end_time - start_time:.2f} seconds")
+
     return voice
 
 async def chat():
@@ -103,47 +109,60 @@ async def chat():
             while True:
                 # Receive a message from the server
                 response = await websocket.recv()
-                
                 data = json.loads(response)
-                logger.info(f"Received: {data}")
+
+                # Ensure Speaker name is valid and replace spaces with underscores
+                data["Speaker"] = data.get("Speaker", "Unknown_NPC").replace(" ", "_").lower()
                 hash_data = hash(data["Payload"])
-                logger.info(f"Received message with hash: {hash_data}")
+
+                logger.debug(f"Received: {data}")
+                logger.debug(f"Received message with hash: {hash_data}")
+
                 if "Cancel" in data["Type"]:
-                    logger.info("Received cancel message, skipping playback.")
+                    logger.debug("Received cancel message, skipping playback.")
                     continue
                 else:
-                    if is_audio_cached(data["NpcId"], hash_data):
-                        logger.info(f"Audio is cached for NPC {data['NpcId']} with hash {hash_data}, playing from cache.")
-                        play_audio_from_cache(data["NpcId"], hash_data)
+                    if is_audio_cached(data["Speaker"], hash_data):
+                        logger.debug(f"Audio is cached for NPC {data['Speaker']} with hash {hash_data}, playing from cache.")
+                        play_audio_from_cache(data['Speaker'], hash_data)
                         continue
 
-                    voice = db.get_npc_voice(data["NpcId"])
-                    logger.info(f"Retrieved voice from DB for NPC {data['NpcId']}: {voice}")
+                    voice = db.get_npc_voice(data["Speaker"])
                     cached = bool(voice)
-                    if cached:
-                        logger.info(f"Using cached voice for NPC {data['NpcId']}: {voice}")
-                    else:
-                        logger.info(f"No cached voice found for NPC {data['NpcId']}, determining voice gender.")
+                    logger.debug(f"Retrieved voice from DB for NPC {data['Speaker']}: {voice}")
+
+                    if not cached:
                         voice = determine_voice_gender(data)
-                        db.add_npc_voice(data["NpcId"], voice)
+                        db.add_npc_voice(data["Speaker"], voice)
+                        logger.debug(f"Added voice '{voice}' for NPC '{data['Speaker']}' to the database.")
 
                     # Generate speech once, whether voice was cached or newly assigned
                     start_time = time.time()
+
                     samples, sr = kokoro.create(
                         data["Payload"], speed=args.speed, voice=voice)
                     samples = np.asarray(samples, dtype=np.float32)
-                    end_time = time.time()
-                    source = "cached" if cached else "determined"
-                    logger.info(f"{source.capitalize()} Time taken to generate speech: {end_time - start_time} seconds")
-                    sd.play(samples, sr)
-                    logger.info("Playback finished")
-                    if args.cache_audio:
-                        start_time = time.time()
-                        write_to_mp3(data["NpcId"], hash_data, samples, sr)
-                        end_time = time.time()
-                        logger.info(f"Time taken to write audio to MP3: {end_time - start_time} seconds")
 
-    except ConnectionRefusedError as e:
+                    end_time = time.time()
+
+                    logger.info(f"\nVoice: '{voice}'\ntime: {end_time - start_time:.2f} seconds\nSpeaker: '{data['Speaker']}'\nDialog: '{data['Payload']}'")
+                    logger.debug(f"Time taken to generate speech: {end_time - start_time:.2f} seconds")
+                    
+                    sd.play(samples, sr)
+
+                    logger.debug("Playback finished")
+                    
+                    if args.cache_audio:
+
+                        start_time = time.time()
+
+                        write_to_mp3(data["Speaker"], hash_data, samples, sr)
+
+                        end_time = time.time()
+
+                        logger.debug(f"Time taken to write audio to MP3: {end_time - start_time:.2f} seconds")
+
+    except (ConnectionRefusedError, websockets.exceptions.ConnectionClosed) as e:
         logger.error(f"Connection error: {e}")
         print("Could not connect to the server. Please ensure the server is running.")
 

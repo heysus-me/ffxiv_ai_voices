@@ -1,7 +1,10 @@
 websockets
-sounddevices
+sounddevice
 torch
 kokoro_onnx[gpu]
 argparse
 numpy
+kokoro
 soundfile
+ruff
+pyright

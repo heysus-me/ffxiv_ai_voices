@@ -31,10 +31,12 @@ class Client:
                 # Receive a message
                 response = await websocket.recv()
                 data = json.loads(response)
-
-                data["Speaker"] = data.get("Speaker", "unknown_npc").replace(" ", "_").lower()
-
                 logger.debug(f"Received: {data}")
+                #data["Speaker"] = data.get("Speaker", "unknown_npc").replace(" ", "_").lower()
+                data["Speaker"] = speaker if (speaker := data.get("Speaker", "")) else "unknown_npc"
+                logger.debug(f"Processed Speaker name: {data['Speaker']}")
+
+                
 
                 if "Cancel" in data["Type"]:
                     logger.debug("Received cancel message, skipping playback.")
@@ -63,7 +65,7 @@ class Client:
         logger.debug(f"Determining voice gender for response: {response}")
         # Assign a random voice if NPC does not have one
         if response["Voice"]["Name"] == "Male":
-            voice = random.choice(self.voice.voices)
+            voice = random.choice(self.v.male_voices)
         elif response["Voice"]["Name"] == "Female":
             voice = random.choice(self.v.female_voices)
         else:
@@ -108,7 +110,7 @@ class Voice:
     def play(self, stream, sample_rate:int=24000):
         for _, _, audio in stream:
             sd.play(audio, sample_rate)
-            sd.wait()
+            #sd.wait()
 
 
 
